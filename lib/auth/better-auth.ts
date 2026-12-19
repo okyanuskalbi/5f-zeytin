@@ -10,6 +10,7 @@ import { getAuthCookieOptions, safeAuthRedirect } from "./config";
 import { validateCredentials } from "./adapter";
 import { validateRegisterRequest } from "@/lib/contracts/register";
 import { assertAuthEmailConfigured, sendAuthEmail } from "./email";
+import { notifyNewMember } from "@/lib/mail/member-notify";
 import { consumeAccountAttempt } from "./account-rate-limit";
 
 function createAuth() {
@@ -41,7 +42,12 @@ function createAuth() {
             consent_recorded_at: new Date().toISOString(),
           } : null,
         },
-      }) } },
+      }), after: async (user, ctx) => {
+        notifyNewMember({
+          name: user.name, email: user.email,
+          marketing: ctx?.path === "/sign-up/email" && ctx.body?.marketing === true,
+        });
+      } } },
     },
     session: { cookieCache: { enabled: false }, expiresIn: 60 * 60 * 24 * 7, updateAge: 60 * 60 * 24 },
     socialProviders: google ? { google: { clientId: process.env.GOOGLE_CLIENT_ID!, clientSecret: process.env.GOOGLE_CLIENT_SECRET! } } : {},
