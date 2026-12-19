@@ -3,6 +3,7 @@ import { apiError, apiFailure, apiJson, readJsonBody } from "@/lib/auth/admin-ap
 import { parseLeadInput } from "@/lib/contracts/admin-panel";
 import { consumeContactAttempt, createLead } from "@/lib/db/leads";
 import { notifyNewLead } from "@/lib/mail/lead-notify";
+import { notifyLeadSender } from "@/lib/mail/lead-ack";
 
 export const dynamic = "force-dynamic";
 
@@ -26,6 +27,7 @@ export async function POST(request: Request) {
     await createLead(input);
     // Bildirim arka planda gider; hata kaydı ve yanıtı etkilemez.
     try { notifyNewLead(input); } catch { /* bildirim hazırlığı kaydı bozmaz */ }
+    try { notifyLeadSender(input); } catch { /* onay e-postası kaydı bozmaz */ }
     return apiJson({ ok: true }, 201);
   } catch (error) {
     if (error instanceof AuthCoreError) return apiError(error, "contact_unavailable");

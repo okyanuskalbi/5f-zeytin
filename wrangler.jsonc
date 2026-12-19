@@ -22,8 +22,10 @@
     "SMTP_PORT": "465",
     "SMTP_SECURE": "true",
     "SMTP_USER": "afina@5faktoriyel.com",
-    "MAIL_FROM": "AFİNA ZEYTİN <afina@5faktoriyel.com>",
+    "MAIL_FROM": "AFİNA ZEYTİN <info@afinazeytin.com>",
+    "MAIL_REPLY_TO": "afina@5faktoriyel.com",
     "LEAD_NOTIFY_TO": "afina@5faktoriyel.com"
   },
+  "send_email": [{ "name": "EMAIL", "allowed_sender_addresses": ["info@afinazeytin.com"] }],
   "observability": { "enabled": true }
 }

@@ -80,13 +80,14 @@ describe("lead notification", () => {
     expect(text).toContain("Toptan fiyat\nlütfen arayın");
     expect(text).not.toMatch(/<[a-z]+/i);
   });
-  it("saves the lead, answers 201 and sends the mail in the background to the fixed address only", async () => {
+  it("saves the lead, answers 201 and sends the owner mail and the visitor acknowledgement in the background", async () => {
     const response = await post(lead);
     expect(response.status).toBe(201);
-    expect(waitUntil).toHaveBeenCalledOnce();
-    await waitUntil.mock.calls[0][0];
-    const sent = mocks.send.mock.calls[0][0];
-    expect(sent.to).toEqual({ email: "afina@example.test" });
+    expect(waitUntil).toHaveBeenCalledTimes(2);
+    await Promise.all(waitUntil.mock.calls.map(call => call[0]));
+    const mails = mocks.send.mock.calls.map(call => call[0]);
+    expect(mails.map(mail => mail.to.email).sort()).toEqual(["afina@example.test", "ali@example.test"]);
+    const sent = mails.find(mail => mail.to.email === "afina@example.test");
     expect(sent.reply).toEqual({ email: "ali@example.test" });
     expect(sent.text).toContain("Ali Veli");
     expect((await query("select count(*) as n from leads")).rows[0]).toEqual({ n: 1 });

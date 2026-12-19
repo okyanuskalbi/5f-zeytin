@@ -6,10 +6,14 @@ export class MailNotConfiguredError extends Error {
   constructor() { super("email_not_configured"); this.name = "MailNotConfiguredError"; }
 }
 
-export type MailConfig = {
-  host: string; port: number; secure: boolean; user: string; password: string;
-  from: { name: string; email: string }; leadNotifyTo: string | null;
+type EmailBinding = {
+  send(message: { from: string | { name: string; email: string }; to: string; replyTo?: string; subject: string; text: string; html?: string }): Promise<unknown>;
 };
+
+export type MailConfig = { from: { name: string; email: string }; leadNotifyTo: string | null; replyTo: string | null } & (
+  | { binding: EmailBinding }
+  | { binding: null; host: string; port: number; secure: boolean; user: string; password: string }
+);
 
 const emailPattern = /^[^\s@<>"',;:()[\]\\]+@[^\s@<>"',;:()[\]\\]+\.[^\s@<>"',;:()[\]\\]+$/;
 const controlChars = /[\u0000-\u001f\u007f\u0085\u2028\u2029]+/g;
@@ -44,17 +48,30 @@ function parseFrom(value: string): { name: string; email: string } | null {
 /** Eksik ya da bozuk ayarda null döner; şifre yoksa sistem "yapılandırılmamış" sayılır. */
 export function getMailConfig(): MailConfig | null {
   const env = readEnv();
+  const from = parseFrom(env("MAIL_FROM"));
+  if (!from) return null;
+  const common = { from, leadNotifyTo: cleanAddress(env("LEAD_NOTIFY_TO")), replyTo: cleanAddress(env("MAIL_REPLY_TO")) };
+  // Cloudflare bağlaması varsa şifre ya da SMTP ayarı gerekmez.
+  const binding = emailBinding();
+  if (binding) return { ...common, binding };
   const host = cleanHeader(env("SMTP_HOST"), 253);
   const portText = env("SMTP_PORT");
   const user = cleanHeader(env("SMTP_USER"), 254);
   const password = env("SMTP_PASSWORD");
-  const from = parseFrom(env("MAIL_FROM"));
-  if (!host || !user || !password || !from || !/^\d+$/.test(portText)) return null;
+  if (!host || !user || !password || !/^\d+$/.test(portText)) return null;
   const port = Number(portText);
   if (port < 1 || port > 65535) return null;
   const secureText = env("SMTP_SECURE").toLowerCase();
   const secure = secureText ? secureText === "true" : port === 465;
-  return { host, port, secure, user, password, from, leadNotifyTo: cleanAddress(env("LEAD_NOTIFY_TO")) };
+  return { ...common, binding: null, host, port, secure, user, password };
+}
+
+/** Cloudflare Email Sending bağlaması (wrangler `send_email`); yerelde ve testte yoktur. */
+function emailBinding(): EmailBinding | null {
+  try {
+    const binding = (getCloudflareContext().env as unknown as { EMAIL?: EmailBinding }).EMAIL;
+    return typeof binding?.send === "function" ? binding : null;
+  } catch { return null; }
 }
 
 export function isMailConfigured(): boolean { return getMailConfig() !== null; }
@@ -82,6 +99,13 @@ async function loadSockets(): Promise<void> {
   } catch { /* Workers dışında yok; worker-mailer kendi hatasını verir */ }
 }
 
+/** Aynı anda giden iletiler tek yüklemeyi paylaşır. */
+let mailerModule: Promise<typeof import("worker-mailer")> | undefined;
+function loadMailer(): Promise<typeof import("worker-mailer")> {
+  mailerModule ??= loadSockets().then(() => import("worker-mailer")).catch((error: unknown) => { mailerModule = undefined; throw error; });
+  return mailerModule;
+}
+
 export type MailMessage = { to: string; subject: string; text: string; html?: string; replyTo?: string | null };
 
 const maxTextLength = 20_000;
@@ -105,10 +129,17 @@ export async function sendMail(message: MailMessage): Promise<void> {
   const text = cleanBody(message.text).slice(0, maxTextLength);
   const cleanedHtml = message.html ? cleanBody(message.html) : "";
   const html = cleanedHtml.length <= maxHtmlLength ? cleanedHtml : "";
-  const replyTo = cleanAddress(message.replyTo);
+  const replyTo = cleanAddress(message.replyTo) ?? config.replyTo;
+  if (config.binding) {
+    await config.binding.send({
+      from: config.from.name ? config.from : config.from.email, to,
+      ...(replyTo ? { replyTo } : {}),
+      subject, text, ...(html ? { html } : {}),
+    });
+    return;
+  }
   // cloudflare:sockets yalnız Workers'ta vardır; modül gönderim anında yüklenir (Node/test ortamı etkilenmez).
-  await loadSockets();
-  const { WorkerMailer } = await import("worker-mailer");
+  const { WorkerMailer } = await loadMailer();
   const fromHeader = config.from.name ? `${encodeWords(config.from.name)} <${config.from.email}>` : config.from.email;
   const mailer = await WorkerMailer.connect({
     host: config.host, port: config.port, secure: config.secure, startTls: !config.secure,
